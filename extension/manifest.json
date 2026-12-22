@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Launch Copilot: Affiliate Launch Grabber",
+  "short_name": "Launch Copilot",
+  "version": "1.0.0",
+  "description": "Grab a launch page in one click, score it for red flags and build an honest affiliate launch kit.",
+  "minimum_chrome_version": "116",
+  "icons": { "16": "extension/icons/icon16.png", "48": "extension/icons/icon48.png", "128": "extension/icons/icon128.png" },
+  "action": { "default_popup": "extension/popup.html", "default_title": "Launch Copilot" },
+  "background": { "service_worker": "extension/background.js", "type": "module" },
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["https://muncheye.com/*", "https://*.warriorplus.com/*", "https://*.jvzoo.com/*"],
+  "optional_host_permissions": ["https://api.anthropic.com/*", "https://api.openai.com/*", "https://generativelanguage.googleapis.com/*"],
+  "content_scripts": [{ "matches": ["https://muncheye.com/*", "https://*.warriorplus.com/*", "https://*.jvzoo.com/*"], "js": ["extension/content.js"], "run_at": "document_idle" }],
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'self'" }
+}
