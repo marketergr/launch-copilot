@@ -1,0 +1,12 @@
+# Test site: the web app at /app/app.html and the sales pages at /sales/.
+[build]
+  command = "bash scripts/build.sh --web"
+  publish = "dist/web"
+
+# Hidden from search engines while testing. Remove this block when you go live.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Robots-Tag = "noindex"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
