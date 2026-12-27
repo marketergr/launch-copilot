@@ -6,7 +6,7 @@ import { PRODUCTS, VIP } from '../lib/config.js';
 import { can, limits, lockedCount, progress, bundleOffer, FEATURES, expand } from '../lib/entitlements.js';
 import { sampleOffers } from '../lib/samples.js';
 import { blankWave, generateWave, textFiles, auditWave, pageFor, quota, monthKey } from '../lib/wave.js';
-import { SEQUENCES, composePost } from '../lib/copy.js';
+import { SEQUENCES, composePost, hooks, launched } from '../lib/copy.js';
 import { TEMPLATES, THEMES, templateAllowed } from '../lib/templates.js';
 import { buildCard, checkCard } from '../lib/cards.js';
 import { lintCopy, hasDisclosure } from '../lib/compliance.js';
@@ -67,6 +67,23 @@ await test('wave: complete compliant kit for every sample, length and tier', () 
     if (!usedIt) ok(!/I’ve used it|I've used/.test(all), 'claims hands-on use');
     for (const p of w.out.posts) for (const c of ['facebook', 'instagram']) ok(hasDisclosure(composePost({ ...p, disclosure: '' }, c, w.offer, brand)), 'disclosure must come back');
   }
+});
+await test('copy: never guesses what a product is or who it is for', () => {
+  const page = (name, niche, text) => parseLaunchPage(`<title>${name} - Ann Lee</title><div class="product_info"><table><tr><td>Vendor:</td><td>Ann Lee</td></tr><tr><td>Product:</td><td>${name}</td></tr><tr><td>Launch Date:</td><td>2026-12-27</td></tr><tr><td>Niche:</td><td>${niche}</td></tr></table></div><p>${text}</p>`, 'https://muncheye.com/x');
+  const trade = page('Rebel Vault', 'Bizopp', ''), leads = page('LeadBox AI', 'Bizopp', 'LeadBox AI shows you buyers who have a problem and what you could sell them to fix it. The AI agent writes the pitch.'), puff = page('EverSite', '', 'EverSite introduces a whole new category of LIVING WEBSITES that work around the clock.'), clips = page('ClipBox', 'Software', 'ClipBox is an AI tool that turns one long video into short clips with captions.');
+  eq([trade, leads, puff, clips].map(o => [o.niche, o.audience === '']), [['general', true], ['general', true], ['general', true], ['ai', false]]); eq([trade.what, puff.what], ['', '']); ok(leads.what.startsWith('LeadBox AI shows'));
+  for (const o of [trade, leads, puff]) for (const days of [3, 7]) for (const ents of [['fe'], ['vip']]) {
+    const w = make(o, ents, { days, channels: { facebook: true, instagram: true, email: true, video: true, bonusPage: true } }), all = textFiles(w, {}).map(f => f.data).join('\n') + pageFor(w, { brand: {}, ents }) + JSON.stringify(w.out.cards);
+    ok(!/undefined|null|NaN|If {2}|Built for: \.|made for \.|affiliate marketers|content every week|LIVING|sales page leans/.test(all), o.name + ': ' + all.match(/.{40}(?:undefined|null|NaN|If {2}|Built for: \.|made for \.|affiliate marketers|content every week|LIVING|sales page leans).{0,40}/)); eq(auditWave(w, brand), []); if (!o.what) ok(!/in plain English/.test(all));
+  }
+  ok(scoreOffer({ ...puff, redFlags: [...puff.redFlags, { id: 'income', severity: 'high' }] }).badge === 'CAUTION', 'blank facts must not read as a Skip');
+  for (let s = 0; s < 14; s++) ok(hooks(trade, 10, s).length === 10 && hooks(trade, 10, s).every(h => typeof h === 'string' && !/^:|If {2}/.test(h)));
+  const told = make({ ...trade, what: 'It teaches a rules-based way to plan trades', audience: 'people learning to trade' }); ok(told.out.posts[1].body.includes('Built for: people learning to trade.') && told.out.posts[1].body.startsWith('It teaches'));
+});
+await test('copy: wording matches the day each post goes out', () => {
+  const o = { ...sampleOffers(TODAY)[0], launchDate: '2026-12-27' }, at = (today, days) => { const all = []; for (let i = 0; i < 6; i++) { const w = generateWave(blankWave(structured({ ...o, name: 'Lens ' + i }), { days }), { brand, ents: ['fe'], today }); all.push(...w.out.posts); } return all; };
+  for (const today of ['2026-12-20', '2026-12-26', '2026-12-27', '2027-01-15']) for (const days of [4, 7]) for (const p of at(today, days)) { const t = p.hook + p.body; if (p.date >= o.launchDate) ok(!/before it launches|New launch on my radar/.test(t), p.date + ' ' + t); if (p.date > o.launchDate) ok(!/It opens/.test(t), p.date + ' ' + t); if (p.date < o.launchDate) ok(!/It opened/.test(t), p.date + ' ' + t); }
+  eq([launched(o, '2026-12-26'), launched(o, '2026-12-28'), launched({}, '2026-12-28')], [false, true, false]);
 });
 await test('cards: 1080×1350, inside margins, no overlap, all templates', () => {
   const long = { ...sampleOffers(TODAY)[0], name: 'The Extraordinarily Long Product Name That Never Seems To End 2027 Commercial Edition', what: 'It does a great many things for a great many people in one long sentence that keeps going. '.repeat(3) };
