@@ -9,7 +9,7 @@ import { sampleOffers } from '../../lib/samples.js';
 import { isoDate, addDays, niceDate, money, esc, safeUrl } from '../../lib/util.js';
 import { DEFAULT_DISCLOSURE } from '../../lib/compliance.js';
 import { blankWave } from '../../lib/wave.js';
-import { startFrom, runWave, fetchOffer, merge } from './campaign.js';
+import { startFrom, runWave, fetchOffer, merge, missingFacts } from './campaign.js';
 import { field, hide } from './parts.js';
 
 const rerender = async k => (await import('../main.js')).render(k);
@@ -22,7 +22,7 @@ function rows() {
 const pass = ({ o, s, stage }) => { const t = today(), q = f.q.toLowerCase(); return (!q || (o.name + ' ' + o.vendor).toLowerCase().includes(q)) && (f.when === 'all' || (f.when === 'past' ? o.launchDate < t : o.launchDate >= t && o.launchDate <= addDays(t, +f.when))) && (!f.niche || o.niche === f.niche) && (!f.price || (o.price != null && o.price <= +f.price)) && (!f.comm || o.commission >= +f.comm) && (!f.score || s.score >= +f.score) && (!f.stage || stage === f.stage); };
 const row = ({ o, s, stage }, i) => html`<tr><td><strong>${o.name}</strong><small>${o.vendor || 'Vendor not listed'}${o.network ? ' · ' + o.network : ''}</small></td><td>${niceDate(o.launchDate)}</td><td><span class="stage">${STAGES[stage]}</span></td><td>${money(o.price) || '–'}</td><td>${o.commission != null ? o.commission + '%' : '–'}</td><td>${s.confidence < 60 ? html`<span title="Based on the listing only. Open the launch to score it fully.">${s.score} <small>early</small></span>` : html`${BADGES[s.badge].icon} ${s.score}`}</td><td class="actions"><button class="btn small" data-act="start" data-id="${o.id}">Start wave</button><button class="btn small primary" data-act="auto" data-id="${o.id}">Auto-Launch ${lockTag('autoLaunch')}</button></td></tr>`;
 const find = id => [...state.radar.items, ...sampleOffers()].find(o => o.id === id);
-async function details(o) { if (!canOpen(o.sourceUrl)) return o; try { return merge(o, await fetchOffer(o.sourceUrl)); } catch { toast('Couldn’t open the full page, so this uses the listing only.', true); return o; } }
+async function details(o) { if (!canOpen(o.sourceUrl)) return o; try { return merge({ ...o, what: '', audience: '' }, await fetchOffer(o.sourceUrl)); } catch { toast('Couldn’t open the full page, so this uses the listing only.', true); return o; } }
 const table = () => { const all = rows().filter(pass).sort((a, b) => f.when === 'past' ? b.o.launchDate.localeCompare(a.o.launchDate) : a.o.launchDate.localeCompare(b.o.launchDate)); return html`<p class="muted">${all.length} launch${all.length === 1 ? '' : 'es'}</p>${all.length ? html`<div class="card tablewrap"><table class="table"><thead><tr><th>Launch</th><th>Date</th><th>Stage</th><th>Price</th><th>Comm.</th><th>Score</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${all.slice(0, shown).map(row)}</tbody></table></div>` : html`<div class="card empty"><p>No launches match these filters.</p><button class="btn" data-act="clear">Clear filters</button></div>`}${all.length > shown ? html`<button class="btn" data-act="more">Show more</button>` : ''}`; };
 
 const radar = {
@@ -49,6 +49,7 @@ const radar = {
       try {
         const { id, featured, ...o } = await details(find(d.id)), s = scoreOffer(o);
         if (s.badge === 'SKIP') { startFrom(o); location.hash = '#/create'; toast('This one scored as a Skip. Review the red flags before you generate.', true); return; }
+        if (missingFacts(o).length) { startFrom(o); location.hash = '#/create'; toast('The launch page doesn’t say enough. Tell me what it does and who it’s for, then generate.'); return; }
         const w = blankWave(o, { brandId: brands()[0]?.id, days: state.settings.days, channels: { ...state.settings.channels } }); w.clientId = state.activeClient; if (await runWave(w)) location.hash = '#/wave/' + w.id;
       } finally { if (el.isConnected) await rerender(true); }
     },
@@ -59,7 +60,7 @@ const radar = {
 };
 const top3 = () => { const t = today(); return rows().filter(x => x.o.launchDate >= t && x.o.launchDate <= addDays(t, 30) && x.stage !== 'hype').sort((a, b) => b.s.score - a.s.score || a.o.launchDate.localeCompare(b.o.launchDate)).slice(0, 3); };
 function digest(top, brand) {
-  const line = o => [niceDate(o.launchDate), money(o.price), o.vendor && 'by ' + o.vendor].filter(Boolean).join(' · '), why = x => x.o.what || `Aimed at ${x.o.audience}.`, disc = brand.disclosure || DEFAULT_DISCLOSURE;
+  const line = o => [niceDate(o.launchDate), money(o.price), o.vendor && 'by ' + o.vendor].filter(Boolean).join(' · '), why = x => x.o.what || (x.o.audience ? `Made for ${x.o.audience}.` : 'I’ll share what it does once I’ve checked the details.'), disc = brand.disclosure || DEFAULT_DISCLOSURE;
   return { post: `Three launches I’m watching:\n\n${top.map((x, i) => `${i + 1}. ${x.o.name} (${line(x.o)})\n${why(x)}\nEarly score: ${x.s.score}/100`).join('\n\n')}\n\nWhich one should I break down first?\n\n${disc}`,
     html: `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Three launches worth a look</title></head><body style="margin:0;background:#f8fafc;font:17px/1.6 system-ui,sans-serif;color:#0f172a"><div style="max-width:600px;margin:0 auto;padding:32px 20px"><h1 style="font-size:28px;line-height:1.2">Three launches worth a look</h1>${top.map(x => `<div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:20px;margin:16px 0"><h2 style="font-size:20px;margin:0">${esc(x.o.name)}</h2><p style="color:#475569;margin:4px 0">${esc(line(x.o))}</p><p>${esc(why(x))}</p><p style="margin:0"><strong>Early score: ${x.s.score}/100</strong>${safeUrl(x.o.sourceUrl) ? ` &nbsp;<a href="${esc(x.o.sourceUrl)}">Launch details</a>` : ''}</p></div>`).join('')}<p style="font-size:14px;color:#475569">${esc(disc)}</p><p style="font-size:14px;color:#475569">${esc(brand.name || '')}</p></div></body></html>` };
 }

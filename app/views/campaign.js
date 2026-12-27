@@ -8,6 +8,7 @@ import { SEQUENCES, KIND_LABEL } from '../../lib/copy.js';
 import { NICHES } from '../../lib/niches.js';
 import { GROUPS } from '../../lib/templates.js';
 import { sampleOffers } from '../../lib/samples.js';
+import { cleanVendorText } from '../../lib/compliance.js';
 import { can } from '../../lib/entitlements.js';
 import { makeZip } from '../../lib/zip.js';
 import { niceDate, money, slug, uid, isoDate, addDays, safeUrl } from '../../lib/util.js';
@@ -59,6 +60,7 @@ const wavesView = {
 export const fetchOffer = async url => parseLaunchPage(await pageSource(url), url);
 const merge = (a, b) => { const o = { ...a }; for (const k in b) if (b[k] !== '' && b[k] != null && !(Array.isArray(b[k]) && !b[k].length)) o[k] = b[k]; return o; };
 function loadOffer(o) { if (!o.name && !o.vendor && o.price == null) throw new Error('No launch details found on that page. Fill in the fields below instead.'); const link = draft.offer.affiliateLink; draft.offer = { ...merge(blankOffer(), o), affiliateLink: link || o.affiliateLink || '' }; draft.out = {}; draft.seeds = {}; toast('Offer filled in. Check the details before you publish.'); }
+export const missingFacts = o => ['what', 'audience'].filter(k => !String(o[k] || '').trim());
 const inp = (k, label, type = 'text', extra = '') => { const v = draft.offer[k]; return field(label, html`<input type="${type}" data-f="offer.${k}" value="${v ?? ''}" ${hide(type === 'number', 'step=any min=0')} placeholder="${extra}">`); };
 const rail = () => { const s = scoreOffer(draft.offer), q = quota(state.usage, ents()), ch = draft.settings.channels, g = groupById(draft.settings.groupId);
   return html`${scorecard(s, draft.offer.redFlags)}<div class="card kit"><h3>Your kit</h3><ul><li>Approval note</li>${ch.facebook || ch.instagram ? html`<li>${draft.settings.days} posts for ${[ch.facebook && 'Facebook', ch.instagram && 'Instagram'].filter(Boolean).join(' and ')}</li>` : ''}<li>4 cards, ${g.name}</li><li>Bonuses${ch.bonusPage ? ' and bonus page' : ''}</li>${ch.email ? html`<li>${can(ents(), 'emailSequence') ? '5 emails' : '1 email'}</li>` : ''}${ch.video && can(ents(), 'video') ? html`<li>Video script</li>` : ''}</ul>
@@ -76,8 +78,9 @@ const createView = {
         <div class="grid2">${inp('name', 'Offer name')}${inp('vendor', 'Vendor')}${inp('launchDate', 'Launch date', 'date')}${inp('launchTime', 'Launch time (US Eastern)', 'time')}${inp('price', 'Front-end price ($)', 'number')}${inp('commission', 'Commission (%)', 'number')}</div>
         ${field('Your affiliate link', html`<input data-f="offer.affiliateLink" value="${o.affiliateLink}" inputmode="url" placeholder="https://">`, 'You can add this after the vendor approves you.')}
         ${field('What it does, in one plain sentence', html`<input data-f="offer.what" value="${o.what}" placeholder="It checks your listings and shows what to fix.">`, 'Your posts, cards and page all use this line, so it’s worth getting right.')}
+        ${field('Who it’s for', html`<input data-f="offer.audience" value="${o.audience}" placeholder="Etsy sellers with more than ten listings">`, 'Goes into your posts as “Built for…”. Leave it blank rather than guess.')}
         <details class="more"><summary>More details: niche, funnel, refund and vendor</summary><div class="grid2">
-          ${field('Niche', html`<select data-f="offer.niche">${Object.entries(NICHES).map(([k, n]) => html`<option value="${k}" ${hide(k === o.niche, 'selected')}>${n.label}</option>`)}</select>`)}${inp('audience', 'Who it’s for')}${inp('refundDays', 'Refund window (days)', 'number')}${inp('vendorLaunches', 'Vendor’s past launches', 'number', 'Leave empty if unknown')}${inp('jvUrl', 'JV page')}${inp('salesUrl', 'Sales or preview page')}${inp('affRequestUrl', 'Affiliate request link')}</div>
+          ${field('Niche', html`<select data-f="offer.niche">${Object.entries(NICHES).map(([k, n]) => html`<option value="${k}" ${hide(k === o.niche, 'selected')}>${n.label}</option>`)}</select>`)}${inp('refundDays', 'Refund window (days)', 'number')}${inp('vendorLaunches', 'Vendor’s past launches', 'number', 'Leave empty if unknown')}${inp('jvUrl', 'JV page')}${inp('salesUrl', 'Sales or preview page')}${inp('affRequestUrl', 'Affiliate request link')}</div>
           ${field('Upsells, one per line', html`<textarea data-otos rows="4" placeholder="Pro version $37">${o.otos.map(x => `${x.name} $${x.price}`).join('\n')}</textarea>`)}
           ${field('Description', html`<textarea data-f="offer.description" rows="4">${o.description}</textarea>`, 'Checked for red flags. Hype is never copied into your posts.')}
           <label class="check"><input type="checkbox" data-f="offer.hasDemo" ${hide(o.hasDemo, 'checked')}> There’s a public demo</label><label class="check"><input type="checkbox" data-f="offer.usedIt" ${hide(o.usedIt, 'checked')}> I’ve used this product myself</label></details></section>
@@ -105,8 +108,19 @@ const createView = {
     async pasted(d) { const o = parseLaunchPage(d.text, d.url); loadOffer(o); closeModal(); await persist(); await rerender(true); },
     async sample(d) { loadOffer({ ...sampleOffers()[d.i], id: undefined }); await rerender(true); },
     async saveDraft() { if (!draft.offer.name.trim()) throw new Error('Add the offer name first.'); await persist(); toast('Draft saved'); },
+    async facts(d) {
+      const what = d.what.trim(), audience = d.audience.trim();
+      if (!what || !audience) throw new Error('Fill in both lines first. You can also close this and save a draft.');
+      if (!cleanVendorText(what) || !cleanVendorText(audience)) throw new Error('Leave income claims, guarantees and hype out of these lines.');
+      Object.assign(draft.offer, { what, audience }); await persist(); closeModal(); await rerender(true); await createView.acts.generate({ sure: 1 });
+    },
     async generate(d, el) {
       if (scoreOffer(draft.offer).badge === 'SKIP' && !d.sure) { modal(html`<h2>This one scored as a Skip</h2><p>${draft.offer.name} has serious red flags. Your copy will leave out the vendor’s claims, but your name still goes on the recommendation.</p><div class="row"><button class="btn primary" data-act="closeModal">Go back</button><button class="btn" data-act="generate" data-sure="1">Generate anyway</button></div>`, 'narrow'); return; }
+      const miss = missingFacts(draft.offer);
+      if (miss.length) {
+        const o = draft.offer, src = safeUrl(o.jvUrl) || safeUrl(o.salesUrl) || safeUrl(o.sourceUrl);
+        modal(html`<h2>Two quick facts about ${o.name || 'this offer'}</h2><p class="muted">The launch page didn’t make this clear, and a wrong guess would go into every post.${src ? html` <a href="${src}" target="_blank" rel="noopener noreferrer">Open the vendor’s page</a> to check.` : ''}</p><form class="stack" data-submit="facts">${field('What it does, in one plain sentence', html`<input name="what" value="${o.what}" placeholder="It checks your listings and shows what to fix.">`)}${field('Who it’s for', html`<input name="audience" value="${o.audience}" placeholder="Etsy sellers with more than ten listings">`)}<button class="btn primary">Save and generate</button></form>`, 'narrow'); return;
+      }
       if (d.sure) { closeModal(); el = document.querySelector('#rail [data-act=generate]'); }
       el.disabled = true;
       try { if (await runWave(draft, t => { el.textContent = t; })) { const id = draft.id; draft = null; nav('#/wave/' + id); } } finally { el.disabled = false; el.textContent = 'Generate & Save Launch Wave'; }
