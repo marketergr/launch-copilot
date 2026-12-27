@@ -1,4 +1,5 @@
 import { html, page, pill, icon, gate, toast, modal, closeModal, lockTag, copyText, download } from '../ui.js';
+import { canOpen, pageSource } from '../page-source.js';
 import { state, ents, save, waves, brands, brandOf, isExtension, media } from '../store.js';
 import { blankWave, blankOffer, generateWave, quota, monthKey, auditWave, SECTIONS } from '../../lib/wave.js';
 import { scoreOffer, BADGES } from '../../lib/scorer.js';
@@ -55,8 +56,7 @@ const wavesView = {
 };
 
 /* ---------- Create wizard ---------- */
-const HOSTS = /^https:\/\/(?:[\w-]+\.)?(muncheye|warriorplus|jvzoo)\.com\//i;
-export async function fetchOffer(url) { let r; try { r = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(20000) }); } catch { throw new Error('Couldn’t open that page. It may be slow or down, so try again or paste its text.'); } if (!r.ok) throw new Error(`That page returned an error (${r.status}).`); return parseLaunchPage(await r.text(), url); }
+export const fetchOffer = async url => parseLaunchPage(await pageSource(url), url);
 const merge = (a, b) => { const o = { ...a }; for (const k in b) if (b[k] !== '' && b[k] != null && !(Array.isArray(b[k]) && !b[k].length)) o[k] = b[k]; return o; };
 function loadOffer(o) { if (!o.name && !o.vendor && o.price == null) throw new Error('No launch details found on that page. Fill in the fields below instead.'); const link = draft.offer.affiliateLink; draft.offer = { ...merge(blankOffer(), o), affiliateLink: link || o.affiliateLink || '' }; draft.out = {}; draft.seeds = {}; toast('Offer filled in. Check the details before you publish.'); }
 const inp = (k, label, type = 'text', extra = '') => { const v = draft.offer[k]; return field(label, html`<input type="${type}" data-f="offer.${k}" value="${v ?? ''}" ${hide(type === 'number', 'step=any min=0')} placeholder="${extra}">`); };
@@ -98,10 +98,10 @@ const createView = {
     ...sectionActs(() => draft, refreshSec, persist),
     async grab(d) {
       const u = safeUrl(d.url); if (!u) throw new Error('Paste a full link that starts with https://');
-      if (isExtension && HOSTS.test(u)) { loadOffer(await fetchOffer(u)); await persist(); return rerender(true); }
+      if (canOpen(u)) try { loadOffer(await fetchOffer(u)); await persist(); return rerender(true); } catch (e) { if (!e.noHelper) throw e; }
       createView.acts.paste({ url: u });
     },
-    paste: d => { modal(html`<h2>Paste the page text</h2><p class="muted">${isExtension ? 'For other sites, open the page and click the Launch Copilot icon.' : 'Websites can’t read other sites directly. The Chrome extension does this in one click.'} You can also open the page, select all, copy, and paste here.</p><form data-submit="pasted" class="stack"><input type="hidden" name="url" value="${d.url || ''}"><textarea name="text" rows="10" required aria-label="Page text or HTML"></textarea><button class="btn primary">Fill the offer</button></form>`); },
+    paste: d => { modal(html`<h2>Paste the page text</h2><p class="muted">${isExtension ? 'For other sites, open the page and click the Launch Copilot icon.' : 'This version can only open MunchEye links. The Chrome extension also reads WarriorPlus and JVZoo pages.'} You can also open the page, select all, copy, and paste here.</p><form data-submit="pasted" class="stack"><input type="hidden" name="url" value="${d.url || ''}"><textarea name="text" rows="10" required aria-label="Page text or HTML"></textarea><button class="btn primary">Fill the offer</button></form>`); },
     async pasted(d) { const o = parseLaunchPage(d.text, d.url); loadOffer(o); closeModal(); await persist(); await rerender(true); },
     async sample(d) { loadOffer({ ...sampleOffers()[d.i], id: undefined }); await rerender(true); },
     async saveDraft() { if (!draft.offer.name.trim()) throw new Error('Add the offer name first.'); await persist(); toast('Draft saved'); },
